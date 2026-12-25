@@ -45,6 +45,27 @@ class GreetTests(unittest.TestCase):
             with self.subTest(name=ascii(name)):
                 self.assertEqual(greet(name), f"Hello, {name}!")
 
+    def test_strips_invisible_characters_around_name(self):
+        for name in (
+            "\u200bAlice",
+            "Alice\u3164",
+            "\ufeff \u200bAlice\u2060 \u2800",
+            "\u0301Alice",
+        ):
+            with self.subTest(name=ascii(name)):
+                self.assertEqual(greet(name), "Hello, Alice!")
+
+    def test_keeps_combining_marks_on_last_letter(self):
+        # A decomposed accent, a Hindi vowel sign and an emoji variation selector.
+        for name in ("Jose\u0301", "\u092e\u0928\u0941", "\u2764\ufe0f"):
+            with self.subTest(name=ascii(name)):
+                self.assertEqual(greet(f"{name}\u200b "), f"Hello, {name}!")
+
+    def test_rejects_surrogate_only_names(self):
+        for name in ("\ud800", "\udfff", " \udce9\u200b"):
+            with self.subTest(name=ascii(name)), self.assertRaises(ValueError):
+                greet(name)
+
 
 class MainTests(unittest.TestCase):
     def run_main(self, *args):
@@ -58,6 +79,21 @@ class MainTests(unittest.TestCase):
 
     def test_uses_name_argument(self):
         self.assertEqual(self.run_main("Anna"), "Hello, Anna!\n")
+
+    def test_unencodable_name_does_not_crash_imported_call(self):
+        for encoding, name, expected in (
+            ("ascii", "\u4e2d", b"Hello, \\u4e2d!\n"),
+            ("utf-8", "A\ud800B", b"Hello, A\\ud800B!\n"),
+        ):
+            with self.subTest(encoding=encoding):
+                buffer = io.BytesIO()
+                stream = io.TextIOWrapper(buffer, encoding=encoding, newline="\n")
+                with redirect_stdout(stream):
+                    main([name])
+                stream.flush()
+                self.assertEqual(buffer.getvalue(), expected)
+                # The caller's stream must keep its own settings.
+                self.assertEqual(stream.errors, "strict")
 
     def test_empty_name_exits_with_error(self):
         errors = io.StringIO()
